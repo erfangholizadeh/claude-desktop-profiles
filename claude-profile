@@ -1,0 +1,146 @@
+#!/bin/bash
+# claude-profile: guarded launcher for several Claude Desktop profiles on one Mac.
+# Installed by install.sh into ~/.claude-profiles/. The Dock launchers call it.
+#
+#   claude-profile open <default|Label>   focus the running instance, or start it
+#   claude-profile status                 show which profiles are running
+#
+# Output of "open" (read by the AppleScript launchers):
+#   FOCUS <pid> | FOCUS_ENVLOST <pid> | LAUNCHED | WARN_DUP <profiles...> | ERROR <message>
+
+set -u
+
+APP="/Applications/Claude.app"
+BIN="$APP/Contents/MacOS/Claude"
+BASE="$HOME/.claude-profiles"
+SUPPORT="$HOME/Library/Application Support"
+
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# Extra (non-default) profile labels, one per line.
+extras() {
+    [ -f "$BASE/profiles" ] || return 0
+    grep -v '^[[:space:]]*$' "$BASE/profiles"
+}
+
+all_profiles() { echo default; extras; }
+
+# Main Claude processes as "pid command". Helper processes carry --type=.
+# The regex is escaped so this awk never matches its own command line.
+main_procs() {
+    ps axo pid=,command= | awk '/\/Applications\/Claude\.app\/Contents\/MacOS\/Claude( |$)/ && !/--type=/'
+}
+
+# Which profile a main-process command line belongs to.
+profile_of() {
+    local cmd="$1" l
+    case "$cmd" in
+        *--user-data-dir=*) ;;
+        *) echo default; return ;;
+    esac
+    for l in $(extras); do
+        case "$cmd" in
+            *"/Claude-$l"|*"/Claude-$l "*|*"/Claude-$l\""*) echo "$l"; return ;;
+        esac
+    done
+    echo other
+}
+
+pids_for() {
+    local want="$1" pid cmd
+    main_procs | while read -r pid cmd; do
+        if [ "$(profile_of "$cmd")" = "$want" ]; then echo "$pid"; fi
+    done
+}
+
+# Profiles that have more than one main process (two processes writing one folder).
+dup_profiles() {
+    local p n out=""
+    for p in $(all_profiles); do
+        n=$(pids_for "$p" | grep -c . || true)
+        if [ "${n:-0}" -gt 1 ]; then out="$out $p"; fi
+    done
+    echo "${out# }"
+}
+
+# For an extra profile: did the running process keep its CLAUDE_CONFIG_DIR?
+# Prints ok | lost | unknown. "lost" usually means an update relaunched it.
+env_state() {
+    local pid="$1" label="$2" envline
+    envline=$(ps -E -ww -o command= -p "$pid" 2>/dev/null || true)
+    case "$envline" in
+        *"CLAUDE_CONFIG_DIR=$HOME/.claude-$(lower "$label")"*) echo ok ;;
+        *" HOME="*|*" PATH="*) echo lost ;;
+        *) echo unknown ;;
+    esac
+}
+
+is_profile() {
+    local p
+    for p in $(all_profiles); do [ "$p" = "$1" ] && return 0; done
+    return 1
+}
+
+launch() {
+    local p="$1" dir cfg
+    if [ "$p" = default ]; then
+        open -n -a "$APP"
+        return
+    fi
+    dir="$SUPPORT/Claude-$p"
+    cfg="$HOME/.claude-$(lower "$p")"
+    mkdir -p "$cfg"
+    if open --help 2>&1 | grep -q -- '--env'; then
+        open -n -a "$APP" --env "CLAUDE_CONFIG_DIR=$cfg" --args "--user-data-dir=$dir"
+    else
+        CLAUDE_CONFIG_DIR="$cfg" nohup "$BIN" "--user-data-dir=$dir" >/dev/null 2>&1 &
+    fi
+}
+
+cmd_open() {
+    local p="${1:-}" dups pid
+    if [ ! -d "$APP" ]; then echo "ERROR Claude.app not found in /Applications"; return 0; fi
+    if ! is_profile "$p"; then echo "ERROR unknown profile: $p"; return 0; fi
+
+    dups=$(dup_profiles)
+    if [ -n "$dups" ]; then echo "WARN_DUP $dups"; return 0; fi
+
+    pid=$(pids_for "$p" | head -n1)
+    if [ -n "$pid" ]; then
+        if [ "$p" != default ] && [ "$(env_state "$pid" "$p")" = lost ]; then
+            echo "FOCUS_ENVLOST $pid"
+        else
+            echo "FOCUS $pid"
+        fi
+        return 0
+    fi
+
+    launch "$p"
+    echo "LAUNCHED"
+}
+
+cmd_status() {
+    local p pids pid
+    for p in $(all_profiles); do
+        pids=$(pids_for "$p" | tr '\n' ' ')
+        if [ -z "${pids// /}" ]; then
+            printf '%-12s not running\n' "$p"
+            continue
+        fi
+        printf '%-12s running (pid %s)' "$p" "${pids% }"
+        if [ "$p" != default ]; then
+            for pid in $pids; do printf '  config dir: %s' "$(env_state "$pid" "$p")"; done
+        fi
+        printf '\n'
+    done
+    dups=$(dup_profiles)
+    if [ -n "$dups" ]; then
+        echo "WARNING: more than one process on profile(s): $dups. Quit all Claude windows and reopen them from the launchers."
+    fi
+}
+
+case "${1:-}" in
+    open)   cmd_open "${2:-}" ;;
+    status) cmd_status ;;
+    *)      echo "usage: claude-profile open <default|Label> | status" >&2; exit 2 ;;
+esac

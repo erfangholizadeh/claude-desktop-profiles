@@ -1,0 +1,3 @@
+# Locally generated icons contain the Claude logo; never commit them
+icons/
+.DS_Store
