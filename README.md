@@ -6,11 +6,13 @@ Run one Claude Desktop instance per Claude account on one Mac, side by side. Eac
 
 ## Credit
 
-**The core idea comes from [Chad Timblin](https://chadtimbl.in)**,
+**The core idea comes from [Chad Timblin](https://chadtimbl.in)**, in his guide [Run a Separate Claude Desktop App for Each Claude Account](https://chadtimbl.in/writings/files/multi-account-claude-setup-guide.md) (part of his [Claude Workflow Tips](https://chadtimbl.in/writings/claude-workflow-tips#multiple-accounts)):
 
 - run the unmodified `/Applications/Claude.app` with a separate `--user-data-dir` for each account,
 - give each account a small AppleScript launcher,
 - test the mechanism with a throwaway profile before installing anything.
+
+The underlying trick, running the app with a separate `--user-data-dir` per account, was first shared in [this Reddit thread](https://redd.it/1rkdigx), which Chad's guide credits.
 
 This project is an independent implementation of that idea. It adds:
 
